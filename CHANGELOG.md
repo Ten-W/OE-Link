@@ -1,5 +1,7 @@
 # Changelog
 
+0.5.101 - Adds desktop error-log export from connection-error notices, failed sidebar views, settings and the command palette. Keeps a bounded, redacted session history of Eagle API/Helper requests, startup, background sync and image failures. Error-log export works offline without running service probes and never uploads automatically. Retains the existing full diagnostic report.
+
 0.5.100 - Adds Helper 0.2.16 authenticated same-library lifecycle handoff: reuses healthy compatible instances, replaces older or unhealthy idle instances without terminating processes, and skips foreign/unverifiable listeners. Serializes media startup/configuration and releases owned services on unload. Legacy helpers without lifecycle credentials require one manual Eagle restart. Retains the reserved-port fix and existing attachment links.
 
 0.5.99 - Moves Helper 0.2.15 control listeners to 41598-41605, avoiding Eagle MCP/AI ports 41596/41597 even when all candidates are busy. Requires an explicit helper service identity during discovery and includes service identity/control port in diagnostics. Keeps media port 6060 and existing note links unchanged. Adds real loopback bind-conflict, exhaustion and foreign-service discovery tests. Update the helper and restart Eagle after upgrading.

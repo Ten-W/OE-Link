@@ -149,10 +149,14 @@
         this.registerDomEvent(document, "error", event => {
           const target = event && event.target;
           const src = target && target.tagName === "IMG" ? String(target.currentSrc || target.src || "") : "";
-          if (/\/images\/[^/?#]+\.info/i.test(src)) this.recordDesktopDiagnosticEvent("image-error", { src });
+          if (/\/images\/[^/?#]+\.info/i.test(src)) {
+            this.recordDesktopDiagnosticEvent("image-error", { src, status: "error" });
+            this.reportDesktopError("image-preview", new Error("Image could not be loaded."));
+          }
         }, true);
         const mediaServiceTimer = setTimeout(() => {
           this.syncCompanionMediaService().catch(error => {
+            this.reportDesktopError("media-startup", error);
             console.warn("OE Link media service is not ready:", error);
           });
         }, 800);
@@ -175,6 +179,12 @@
 
         this.addRibbonIcon("eagle-outline", this.t("ribbonShowAssets"), async () => {
           await this.openReferenceView();
+        });
+
+        this.addCommand({
+          id: "export-error-log",
+          name: this.t("exportErrorLog"),
+          callback: () => this.exportDesktopErrorLog()
         });
 
         this.addCommand({
@@ -350,6 +360,7 @@
 
       onunload() {
         this.unloaded = true;
+        this.diagnosticErrorNotice?.hide();
         this.cancelReferenceViewRefresh();
         this.autoSyncScheduler && this.autoSyncScheduler.clear();
         this.trashScanScheduler && this.trashScanScheduler.clear();
@@ -448,12 +459,20 @@
       }
 
       async requestJson(request, serviceName) {
-        const response = await requestResponse(request, serviceName);
-        const body = response && response.json ? response.json : {};
-        if (body && body.status && body.status !== "success") {
-          throw new Error(body.message || `${serviceName} returned an error.`);
+        const startedAt = Date.now();
+        const details = { src: request.url, method: request.method || "GET", service: serviceName };
+        try {
+          const response = await requestResponse(request, serviceName);
+          const body = response && response.json ? response.json : {};
+          if (body && body.status && body.status !== "success") {
+            throw new Error(body.message || `${serviceName} returned an error.`);
+          }
+          this.recordDesktopDiagnosticEvent("request", { ...details, status: "success", elapsedMs: Date.now() - startedAt });
+          return body;
+        } catch (error) {
+          this.recordDesktopDiagnosticEvent("request", { ...details, status: "error", elapsedMs: Date.now() - startedAt, error: error.message || error });
+          throw error;
         }
-        return body;
       }
 
       requestEagleApiJson(request) {
@@ -485,6 +504,7 @@
           return base;
         }
         this.eagleHelperProbeFailedAt = Date.now();
+        this.recordDesktopDiagnosticEvent("helper-discovery", { status: "error", error: `No compatible Helper on ports ${EAGLE_HELPER_PORTS.join(",")}` });
         throw new Error(`未检测到 OE Link Helper ${EAGLE_HELPER_PLUGIN_VERSION}。`);
       }
 
@@ -536,7 +556,13 @@
         }
         return text
           .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+\/-]+=*/gi, "$1 <redacted>")
-          .replace(/(https?:\/\/)[^@\s/]+@/gi, "$1<redacted>@");
+          .replace(/(https?:\/\/)[^@\s/]+@/gi, "$1<redacted>@")
+          .replace(/(https?:\/\/[^\s?#]+)[?#][^\s]*/gi, "$1?<redacted>")
+          .replace(/(["']?(?:password|passwd|token|access_token|refresh_token|api[_-]?key|secret|authorization|cookie|x-oe-link-owner)["']?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi, "$1<redacted>")
+          .replace(/\b[A-Z]:[\\/][^\r\n"'<>]*/gi, "<redacted-path>")
+          .replace(/\\\\[^\s\\]+\\[^\r\n"'<>]*/g, "<redacted-path>")
+          .replace(/\/(?:Users|home|tmp|var|Volumes|mnt)\/[^\r\n"'<>]*/g, "<redacted-path>")
+          .replace(/(\/images\/)[^\s/?#]+\.info/gi, "$1<item>.info");
       }
       sanitizeDiagnosticUrl(value) {
         try {
@@ -553,8 +579,49 @@
 
       recordDesktopDiagnosticEvent(type, data = {}) {
         if (!Array.isArray(this.desktopDiagnosticEvents)) this.desktopDiagnosticEvents = [];
-        this.desktopDiagnosticEvents.push({ time: new Date().toISOString(), type, ...data });
+        this.desktopDiagnosticEvents.push({
+          time: new Date().toISOString(), type,
+          status: String(data.status || ""),
+          method: String(data.method || ""),
+          service: String(data.service || ""),
+          elapsedMs: Number(data.elapsedMs) || 0,
+          itemKey: this.diagnosticHash(data.itemId || extractEagleBridgeItemIdFromText(data.src || "")),
+          endpoint: data.src ? this.sanitizeDiagnosticUrl(data.src) : "",
+          error: this.sanitizeDiagnosticText(data.error).split(data.itemId || "<none>").join("<item>").slice(0, 2000),
+          stack: this.sanitizeDiagnosticText(data.stack).split(data.itemId || "<none>").join("<item>").slice(0, 4000)
+        });
         if (this.desktopDiagnosticEvents.length > 100) this.desktopDiagnosticEvents.shift();
+      }
+
+      reportDesktopError(type, error) {
+        this.recordDesktopDiagnosticEvent(type, { status: "error", error: error?.message || error, stack: error?.stack });
+        if (this.unloaded || Date.now() - (this.lastDiagnosticNoticeAt || 0) < 30000) return;
+        this.lastDiagnosticNoticeAt = Date.now();
+        this.diagnosticErrorNotice?.hide();
+        const fragment = document.createDocumentFragment();
+        fragment.createEl("div", { text: this.t("noticeErrorLogAvailable") });
+        const button = fragment.createEl("button", { text: this.t("exportErrorLog") });
+        button.addEventListener("click", () => this.exportDesktopErrorLog());
+        this.diagnosticErrorNotice = new Notice(fragment, 15000);
+      }
+
+      async exportDesktopErrorLog() {
+        if (this.errorLogExporting) return;
+        this.errorLogExporting = true;
+        try {
+          const path = `oe-link-error-log-${new Date().toISOString().replace(/[:.]/g, "-")}.json`;
+          await this.app.vault.adapter.write(path, JSON.stringify({
+            schemaVersion: 1, diagnosticLevel: "error-log", exportedAt: new Date().toISOString(),
+            environment: { pluginVersion: this.manifest.version, platform: process.platform, osRelease: nodeOs.release() },
+            privacy: { redacted: true, noteContentsIncluded: false, sessionOnly: true },
+            events: this.desktopDiagnosticEvents || []
+          }, null, 2));
+          new Notice(this.t("noticeDiagnosticExported", { path }));
+          this.diagnosticErrorNotice?.hide();
+          return path;
+        } catch (error) {
+          new Notice(this.t("noticeDesktopDiagnosticFailed", { error: this.sanitizeDiagnosticText(error.message || error) }));
+        } finally { this.errorLogExporting = false; }
       }
 
       async probeDesktopDiagnosticUrl(url, method = "GET") {
@@ -684,17 +751,7 @@
         const panel = this.app.workspace.getLeavesOfType(VIEW_TYPE).map(leaf => leaf.view).find(Boolean);
         const librarySummary = panel && panel.libraryReferenceSummary;
         const configuredLibraryPaths = Array.isArray(this.settings.eagleBridgeLibraryPaths) ? this.settings.eagleBridgeLibraryPaths : [];
-        const events = (this.desktopDiagnosticEvents || []).map(event => {
-          const itemId = event.itemId || extractEagleBridgeItemIdFromText(event.src || "");
-          return {
-            time: event.time,
-            type: event.type,
-            status: event.status || "",
-            itemKey: this.diagnosticHash(itemId),
-            endpoint: event.src ? this.sanitizeDiagnosticUrl(String(event.src).replace(itemId || "<none>", "<item>")) : "",
-            error: this.sanitizeDiagnosticText(event.error).split(itemId || "<none>").join("<item>")
-          };
-        });
+        const events = (this.desktopDiagnosticEvents || []).slice();
         const stamp = new Date().toISOString().replace(/[:.]/g, "-");
         const path = `oe-link-diagnostic-report-${stamp}.json`;
         await this.app.vault.adapter.write(path, JSON.stringify({
@@ -1108,6 +1165,7 @@
           this.knownEagleBridgeItemIdsByFile.set(file.path, new Set(itemIds));
           if (newIds.length) await this.syncEagleBridgeItemTags(context, newIds, false);
         } catch (error) {
+          this.reportDesktopError("auto-tag-sync", error);
           console.warn("Failed to auto-sync EagleBridge link tags:", error);
         }
       }
@@ -3239,6 +3297,7 @@
             document.body.click();
             await descriptor.onClick();
           } catch (error) {
+            this.reportDesktopError("attachment-menu", error);
             console.warn(`Failed to ${descriptor.title}:`, error);
             new Notice(`${descriptor.title}失败：${error && error.message ? error.message : error}`);
           }
@@ -7929,6 +7988,7 @@
         } catch (error) {
           if (!this.isCurrentLoad(requestId)) return;
           this.renderEmpty(`Failed to read Eagle: ${error.message || error}`);
+          this.renderErrorLogButton(this.containerEl.children[1], "sidebar-load", error);
         } finally {
           if (this.isCurrentLoad(requestId)) this.setLoadingState(false);
         }
@@ -7952,6 +8012,7 @@
               await this.plugin.organizeCurrentContextEagleItemsIntoFolder(context, null, { createMissing: true });
             }
           } catch (error) {
+            this.plugin.reportDesktopError("background-sync", error);
             console.warn("Failed to run background Eagle sync:", error);
           }
         }, 0);
@@ -8044,7 +8105,9 @@
             onRendered: () => {}
           });
         } catch (error) {
+          if (!this.isCurrentLoad(requestId)) return;
           progress.setText(`Failed to read Eagle: ${error.message || error}`);
+          this.renderErrorLogButton(progress, "library-load", error);
         }
       }
 
@@ -8768,6 +8831,16 @@
       setLoadingState(loading) {
         const root = this.containerEl.children[1];
         if (root && root.classList) root.toggleClass("is-loading", !!loading);
+      }
+
+      renderErrorLogButton(parent, type, error) {
+        this.plugin.reportDesktopError(type, error);
+        const button = parent.createEl("button", { text: this.plugin.t("exportErrorLog") });
+        button.addEventListener("click", async () => {
+          button.disabled = true;
+          try { await this.plugin.exportDesktopErrorLog(); }
+          finally { button.disabled = false; }
+        });
       }
 
       renderEmpty(message, file = null) {
@@ -11058,6 +11131,9 @@
           .setName(this.plugin.t("settingDesktopDiagnosticName"))
           .setDesc(this.plugin.t("settingDesktopDiagnosticDesc"))
           .addButton(button => button
+            .setButtonText(this.plugin.t("exportErrorLog"))
+            .onClick(() => this.plugin.exportDesktopErrorLog()))
+          .addButton(button => button
             .setButtonText(this.plugin.t("settingDesktopDiagnosticButton"))
             .onClick(async () => {
               button.setDisabled(true);
@@ -11194,6 +11270,8 @@
         settingBuildName: "Plugin build",
         settingBuildDesc: "Version: {version}",
         settingDesktopDiagnosticName: "Standard diagnostic report",
+        exportErrorLog: "Export error log",
+        noticeErrorLogAvailable: "OE Link encountered an error. Export a redacted log for troubleshooting.",
         settingDesktopDiagnosticDesc: "Runs read-only environment, service, asset, and recent-event checks, then exports a redacted report to the vault root.",
         settingDesktopDiagnosticButton: "Run diagnostics and export",
         noticeDesktopDiagnosticFailed: "Diagnostic report export failed: {error}",
@@ -11375,6 +11453,8 @@
         settingBuildName: "插件版本",
         settingBuildDesc: "版本：{version}",
         settingDesktopDiagnosticName: "普通诊断报告",
+        exportErrorLog: "导出错误日志",
+        noticeErrorLogAvailable: "OE Link 遇到错误，可导出脱敏日志协助排查。",
         settingDesktopDiagnosticDesc: "以只读方式检查运行环境、服务、素材和最近事件，并将脱敏报告导出到仓库根目录。",
         settingDesktopDiagnosticButton: "运行诊断并导出报告",
         noticeDesktopDiagnosticFailed: "诊断报告导出失败：{error}",

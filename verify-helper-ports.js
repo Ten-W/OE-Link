@@ -109,7 +109,9 @@ async function discoveryChecks() {
   responses.set(41601, { status: "success", version: required, service: "oe-link-helper" });
   assert.equal(await detect.call({}), "http://127.0.0.1:41601");
   responses.delete(41601);
-  await assert.rejects(detect.call({}), /OE Link Helper/);
+  const discoveryEvents = [];
+  await assert.rejects(detect.call({ recordDesktopDiagnosticEvent: (...args) => discoveryEvents.push(args) }), /OE Link Helper/);
+  assert.equal(discoveryEvents[0][0], "helper-discovery");
   assert.match(source, /length: 8[^\n]+41598/);
   const probeStart = source.indexOf("  async probeDesktopDiagnosticUrl(");
   const probeEnd = source.indexOf("\n  async exportDesktopDiagnosticLog", probeStart);
