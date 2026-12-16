@@ -1,5 +1,7 @@
 # Changelog
 
+0.5.102 - Records errors silently. Export logs manually from settings or the command palette.
+
 0.5.101 - Adds desktop error-log export from connection-error notices, failed sidebar views, settings and the command palette. Keeps a bounded, redacted session history of Eagle API/Helper requests, startup, background sync and image failures. Error-log export works offline without running service probes and never uploads automatically. Retains the existing full diagnostic report.
 
 0.5.100 - Adds Helper 0.2.16 authenticated same-library lifecycle handoff: reuses healthy compatible instances, replaces older or unhealthy idle instances without terminating processes, and skips foreign/unverifiable listeners. Serializes media startup/configuration and releases owned services on unload. Legacy helpers without lifecycle credentials require one manual Eagle restart. Retains the reserved-port fix and existing attachment links.

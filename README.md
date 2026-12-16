@@ -199,7 +199,7 @@ Thanks to these projects for contributing ideas to Obsidian attachment managemen
 
 ### 5.2 Issue Reports
 
-When reporting an issue, include versions, connection mode, steps and actual results. In local mode, use **Export error log** in the error notice, failed sidebar, settings or command palette. The JSON file is saved to the vault root and contains up to 100 redacted events from the current session. Export works offline and never uploads automatically. For detailed service checks, run the standard diagnostic report in settings. Review any report before sharing; do not publish sensitive information.
+When reporting an issue, include versions, connection mode, steps and actual results. In local mode, use **Export error log** in settings or command palette. The JSON file is saved to the vault root and contains up to 100 redacted events from the current session. Export works offline and never uploads automatically. For detailed service checks, run the standard diagnostic report in settings. Review any report before sharing; do not publish sensitive information.
 
 ### 5.3 License
 

@@ -360,7 +360,6 @@
 
       onunload() {
         this.unloaded = true;
-        this.diagnosticErrorNotice?.hide();
         this.cancelReferenceViewRefresh();
         this.autoSyncScheduler && this.autoSyncScheduler.clear();
         this.trashScanScheduler && this.trashScanScheduler.clear();
@@ -595,14 +594,6 @@
 
       reportDesktopError(type, error) {
         this.recordDesktopDiagnosticEvent(type, { status: "error", error: error?.message || error, stack: error?.stack });
-        if (this.unloaded || Date.now() - (this.lastDiagnosticNoticeAt || 0) < 30000) return;
-        this.lastDiagnosticNoticeAt = Date.now();
-        this.diagnosticErrorNotice?.hide();
-        const fragment = document.createDocumentFragment();
-        fragment.createEl("div", { text: this.t("noticeErrorLogAvailable") });
-        const button = fragment.createEl("button", { text: this.t("exportErrorLog") });
-        button.addEventListener("click", () => this.exportDesktopErrorLog());
-        this.diagnosticErrorNotice = new Notice(fragment, 15000);
       }
 
       async exportDesktopErrorLog() {
@@ -617,7 +608,6 @@
             events: this.desktopDiagnosticEvents || []
           }, null, 2));
           new Notice(this.t("noticeDiagnosticExported", { path }));
-          this.diagnosticErrorNotice?.hide();
           return path;
         } catch (error) {
           new Notice(this.t("noticeDesktopDiagnosticFailed", { error: this.sanitizeDiagnosticText(error.message || error) }));
@@ -7988,7 +7978,7 @@
         } catch (error) {
           if (!this.isCurrentLoad(requestId)) return;
           this.renderEmpty(`Failed to read Eagle: ${error.message || error}`);
-          this.renderErrorLogButton(this.containerEl.children[1], "sidebar-load", error);
+          this.plugin.reportDesktopError("sidebar-load", error);
         } finally {
           if (this.isCurrentLoad(requestId)) this.setLoadingState(false);
         }
@@ -8107,7 +8097,7 @@
         } catch (error) {
           if (!this.isCurrentLoad(requestId)) return;
           progress.setText(`Failed to read Eagle: ${error.message || error}`);
-          this.renderErrorLogButton(progress, "library-load", error);
+          this.plugin.reportDesktopError("library-load", error);
         }
       }
 
@@ -8831,16 +8821,6 @@
       setLoadingState(loading) {
         const root = this.containerEl.children[1];
         if (root && root.classList) root.toggleClass("is-loading", !!loading);
-      }
-
-      renderErrorLogButton(parent, type, error) {
-        this.plugin.reportDesktopError(type, error);
-        const button = parent.createEl("button", { text: this.plugin.t("exportErrorLog") });
-        button.addEventListener("click", async () => {
-          button.disabled = true;
-          try { await this.plugin.exportDesktopErrorLog(); }
-          finally { button.disabled = false; }
-        });
       }
 
       renderEmpty(message, file = null) {
@@ -11271,7 +11251,6 @@
         settingBuildDesc: "Version: {version}",
         settingDesktopDiagnosticName: "Standard diagnostic report",
         exportErrorLog: "Export error log",
-        noticeErrorLogAvailable: "OE Link encountered an error. Export a redacted log for troubleshooting.",
         settingDesktopDiagnosticDesc: "Runs read-only environment, service, asset, and recent-event checks, then exports a redacted report to the vault root.",
         settingDesktopDiagnosticButton: "Run diagnostics and export",
         noticeDesktopDiagnosticFailed: "Diagnostic report export failed: {error}",
@@ -11454,7 +11433,6 @@
         settingBuildDesc: "版本：{version}",
         settingDesktopDiagnosticName: "普通诊断报告",
         exportErrorLog: "导出错误日志",
-        noticeErrorLogAvailable: "OE Link 遇到错误，可导出脱敏日志协助排查。",
         settingDesktopDiagnosticDesc: "以只读方式检查运行环境、服务、素材和最近事件，并将脱敏报告导出到仓库根目录。",
         settingDesktopDiagnosticButton: "运行诊断并导出报告",
         noticeDesktopDiagnosticFailed: "诊断报告导出失败：{error}",

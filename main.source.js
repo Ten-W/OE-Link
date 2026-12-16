@@ -352,7 +352,6 @@ module.exports = class EagleBridgeNoteAssetsPlugin extends Plugin {
 
   onunload() {
     this.unloaded = true;
-    this.diagnosticErrorNotice?.hide();
     this.cancelReferenceViewRefresh();
     this.autoSyncScheduler && this.autoSyncScheduler.clear();
     this.trashScanScheduler && this.trashScanScheduler.clear();
@@ -587,14 +586,6 @@ module.exports = class EagleBridgeNoteAssetsPlugin extends Plugin {
 
   reportDesktopError(type, error) {
     this.recordDesktopDiagnosticEvent(type, { status: "error", error: error?.message || error, stack: error?.stack });
-    if (this.unloaded || Date.now() - (this.lastDiagnosticNoticeAt || 0) < 30000) return;
-    this.lastDiagnosticNoticeAt = Date.now();
-    this.diagnosticErrorNotice?.hide();
-    const fragment = document.createDocumentFragment();
-    fragment.createEl("div", { text: this.t("noticeErrorLogAvailable") });
-    const button = fragment.createEl("button", { text: this.t("exportErrorLog") });
-    button.addEventListener("click", () => this.exportDesktopErrorLog());
-    this.diagnosticErrorNotice = new Notice(fragment, 15000);
   }
 
   async exportDesktopErrorLog() {
@@ -609,7 +600,6 @@ module.exports = class EagleBridgeNoteAssetsPlugin extends Plugin {
         events: this.desktopDiagnosticEvents || []
       }, null, 2));
       new Notice(this.t("noticeDiagnosticExported", { path }));
-      this.diagnosticErrorNotice?.hide();
       return path;
     } catch (error) {
       new Notice(this.t("noticeDesktopDiagnosticFailed", { error: this.sanitizeDiagnosticText(error.message || error) }));
